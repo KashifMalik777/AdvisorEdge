@@ -1,0 +1,243 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// NextAuth.js Models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// Application Models
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  role          Role      @default(INVESTOR)
+  isVerified    Boolean   @default(false)
+  kycStatus     KycStatus @default(NOT_SUBMITTED)
+  panCardUrl    String?
+  aadhaarCardUrl String?
+  sebiCertUrl   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  advisor        Advisor?
+  investorSubs   Subscription[] @relation("InvestorSubs")
+  investorTrades Trade[]        @relation("InvestorTrades")
+  orders         Order[]
+  positions      Position[]
+}
+
+enum KycStatus {
+  NOT_SUBMITTED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum Role {
+  ADVISOR
+  INVESTOR
+  ADMIN
+}
+
+model Advisor {
+  id           String  @id @default(cuid())
+  userId       String  @unique
+  tradingStyle Style
+  bio          String? @db.Text
+  profilePic   String?
+  trustScore   Float   @default(0)
+  totalTrades  Int     @default(0)
+  winRate      Float   @default(0)
+  avgROI       Float   @default(0)
+  maxDrawdown  Float   @default(0)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades        Trade[]
+  subscriptions Subscription[]
+  metrics       Metric?
+}
+
+enum Style {
+  INTRADAY
+  SWING
+  POSITIONAL
+  OPTIONS
+}
+
+model Trade {
+  id          String      @id @default(cuid())
+  advisorId   String
+  symbol      String
+  direction   Direction
+  entryPrice  Decimal     @db.Decimal(12, 2)
+  targetPrice Decimal     @db.Decimal(12, 2)
+  stopLoss    Decimal     @db.Decimal(12, 2)
+  quantity    Int?
+  notes       String?     @db.Text
+  status      TradeStatus @default(OPEN)
+  timestamp   DateTime    @default(now())
+  resolvedAt  DateTime?
+  outcomePnl  Decimal?    @db.Decimal(12, 2)
+  // Close trade fields for investor position management
+  closePrice  Decimal?    @db.Decimal(12, 2)
+  closeTime   DateTime?
+  closedPl    Decimal?    @db.Decimal(12, 2)
+
+  advisor       Advisor @relation(fields: [advisorId], references: [id], onDelete: Cascade)
+  copiedByUsers User[]  @relation("InvestorTrades")
+}
+
+enum Direction {
+  BUY
+  SELL
+}
+
+enum TradeStatus {
+  OPEN
+  HIT_TARGET
+  HIT_SL
+  EXPIRED
+  CLOSED
+}
+
+model Subscription {
+  id         String    @id @default(cuid())
+  investorId String
+  advisorId  String
+  status     SubStatus @default(ACTIVE)
+  paymentId  String?
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime?
+
+  investor User    @relation("InvestorSubs", fields: [investorId], references: [id], onDelete: Cascade)
+  advisor  Advisor @relation(fields: [advisorId], references: [id], onDelete: Cascade)
+
+  @@unique([investorId, advisorId])
+}
+
+enum SubStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+}
+
+model Metric {
+  id        String   @id @default(cuid())
+  advisorId String   @unique
+  accuracy  Float
+  roi       Float
+  risk      Float
+  updatedAt DateTime @updatedAt
+
+  advisor Advisor @relation(fields: [advisorId], references: [id], onDelete: Cascade)
+}
+
+model MarketData {
+  id                 String   @id @default(cuid())
+  symbol             String   @unique
+  name               String?
+  price              Decimal  @db.Decimal(12, 2)
+  change             Float
+  changePercent      Float    @default(0)
+  volume             BigInt   @default(0)
+  open               Decimal  @db.Decimal(12, 2) @default(0)
+  high               Decimal  @db.Decimal(12, 2) @default(0)
+  low                Decimal  @db.Decimal(12, 2) @default(0)
+  prevClose          Decimal  @db.Decimal(12, 2) @default(0)
+  updatedAt          DateTime @updatedAt
+}
+
+// Trading Order Model
+model Order {
+  id         String    @id @default(cuid())
+  userId     String
+  symbol     String
+  side       String    // 'buy' | 'sell'
+  type       String    // 'market' | 'limit'
+  quantity   Int
+  price      Decimal   @db.Decimal(12, 2)
+  stopLoss   Decimal?  @db.Decimal(12, 2)
+  target     Decimal?  @db.Decimal(12, 2)
+  status     String    @default("pending") // pending, filled, cancelled
+  fillPrice  Decimal?  @db.Decimal(12, 2)
+  filledAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Position Model for tracking open positions
+model Position {
+  id           String   @id @default(cuid())
+  userId       String
+  symbol       String
+  quantity     Int
+  avgPrice     Decimal  @db.Decimal(12, 2)
+  unrealizedPl Decimal  @db.Decimal(12, 2) @default(0)
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, symbol])
+}
+
+// OHLC Data for charts
+model OhlcData {
+  id        String   @id @default(cuid())
+  symbol    String
+  timeframe String   // 1m, 5m, 15m, 1H, 4H, 1D
+  timestamp DateTime
+  open      Decimal  @db.Decimal(12, 2)
+  high      Decimal  @db.Decimal(12, 2)
+  low       Decimal  @db.Decimal(12, 2)
+  close     Decimal  @db.Decimal(12, 2)
+  volume    BigInt
+
+  @@unique([symbol, timeframe, timestamp])
+}
